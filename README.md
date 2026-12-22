@@ -10,8 +10,8 @@ port 8080, written in COBOL: [`pot.cbl`](pot.cbl). Every cobolverse entry carrie
 ## Status
 
 Builds and passes every hackathon check (437 of 437 locally), and answers 2,010 recorded
-requests byte for byte as GnuCOBOL does. The C target is draft PR
-[cobolverse/cobgl#3](https://github.com/cobolverse/cobgl/pull/3); the Dockerfile pins its commit.
+requests byte for byte as GnuCOBOL does. The C target came in
+[cobolverse/cobgl#3](https://github.com/cobolverse/cobgl/pull/3); the Dockerfile pins cobgl's main at that merge.
 
 ## How it works
 

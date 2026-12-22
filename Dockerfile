@@ -3,7 +3,7 @@ FROM debian:trixie-slim AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs gcc libc6-dev git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-ARG COBGL_REV=f700d55beb2830ace04eda076fb2b2e0ecd9410e
+ARG COBGL_REV=b1594b1bbe1bae99b1189adb80f961241472ef9d
 RUN git clone -q https://github.com/cobolverse/cobgl /cobgl \
  && git -C /cobgl checkout -q $COBGL_REV
 WORKDIR /src
