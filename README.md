@@ -11,7 +11,7 @@ port 8080, written in COBOL: [`pot.cbl`](pot.cbl). Every cobolverse entry carrie
 
 Builds and passes every hackathon check (437 of 437 locally), and answers 2,010 recorded
 requests byte for byte as GnuCOBOL does. The C target came in
-[cobolverse/cobgl#3](https://github.com/cobolverse/cobgl/pull/3); the Dockerfile pins cobgl's main at that merge.
+[cobolverse/cobgl#3](https://github.com/cobolverse/cobgl/pull/3); the Dockerfile pins a commit of cobgl's main.
 
 ## How it works
 
@@ -36,14 +36,16 @@ requests byte for byte as GnuCOBOL does. The C target came in
 2. builds this entry (`Dockerfile`) and runs the same validator;
 3. sends both pots the same 2,010 requests (`tests/record.py`, some pipelined) and diffs the
    answers byte for byte;
-4. times both with wrk for 10 seconds (`tests/bench.sh`), a rough comparison on a shared
-   4-CPU runner, shown in the run's summary.
+4. does the same with split, pipelined, odd and broken requests (`tests/edge.py`);
+5. times both with wrk for 10 seconds (`tests/bench.sh`), a rough comparison on a shared
+   4-CPU runner, shown in the run's summary;
+6. on a manual run, publishes the image to `ghcr.io/cobolverse/pot-cobgl`.
 
 Locally: `tests/check.sh Dockerfile pot-entry entry.txt` (needs Docker and Python 3).
 
 ## Submitting
 
-Not submitted. The hackathon takes a folder `frameworks/<name>/` in a pull request to
+Submitted as a compiled image (`FROM` the published one, pinned by digest). The hackathon takes a folder `frameworks/<name>/` in a pull request to
 [http-arena/HttpArena](https://github.com/http-arena/HttpArena) with this `Dockerfile`,
 `pot.cbl` and [`meta.json`](meta.json), before 2026-12-31 18:00 UTC. A pull request is
 public; to keep the code private until the results, the rules allow a Dockerfile that is one
