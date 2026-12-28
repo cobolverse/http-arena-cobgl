@@ -5,7 +5,8 @@ An entry for the [HTTP Arena](https://http-arena.com) December Hackathon, built 
 
 The server is an HTCPCP ([RFC 2324](https://www.rfc-editor.org/rfc/rfc2324)) coffee pot on
 port 8080, written in COBOL: [`pot.cbl`](pot.cbl). Every cobolverse entry carries the same
-`pot.cbl`, so the compilers race on equal code.
+`pot.cbl`, so the compilers race on equal code; this one differs in one place, it accepts up to 16
+connections a wake instead of 4.
 
 ## Status
 
@@ -21,7 +22,8 @@ requests byte for byte as GnuCOBOL does. The C target came in
   `bind`, `listen`, `epoll_create1`, `epoll_ctl`, `epoll_wait`, `accept4`, `recv`, `send`,
   `close`, `fork`, `sched_getaffinity`.
 - One process per CPU in the affinity mask, each with its own `SO_REUSEPORT` listener and
-  level-triggered epoll loop. Keep-alive and pipelining; a request split over reads is kept
+  level-triggered epoll loop. A wake of the listener accepts up to 16 connections: the
+  clients reconnect in waves, every 25 requests, and taking more of a wave at once saves waits. Keep-alive and pipelining; a request split over reads is kept
   until the rest arrives.
 - Every answer is computed for its request: the pot from the target (`/pot-N` or one of the
   RFC's 23 coffee schemes), `Accept-Additions` with q weights in thousandths, a stable
