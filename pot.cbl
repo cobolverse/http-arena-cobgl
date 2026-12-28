@@ -386,14 +386,16 @@
                END-IF
            END-PERFORM.
 
+      *    up to 16 connections a wake: the clients reconnect in waves,
+      *    and a wake that takes more of a wave saves the waits between
        ACCEPT-SOME.
            MOVE 0 TO AK
-           PERFORM UNTIL AK >= 4
+           PERFORM UNTIL AK >= 16
                CALL "accept4" USING BY VALUE LFD BY VALUE K-ZERO
                     BY VALUE K-ZERO BY VALUE K-NONBLOCK
                     RETURNING NFD
                IF NFD < 0
-                   MOVE 4 TO AK
+                   MOVE 16 TO AK
                ELSE
                    ADD 1 TO AK
                    IF NFD >= K-MAXFD
