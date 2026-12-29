@@ -179,8 +179,6 @@
           05 MENU-LEN         BINARY-LONG OCCURS 14.
       * the first menu entry that is alcohol
        01 K-ALC-FIRST         BINARY-LONG VALUE 11.
-       01 MENU-BODY           PIC X(256).
-       01 MENU-BLEN           BINARY-LONG.
        01 SCH-DATA.
           05 FILLER PIC X(36) VALUE "koffie".
           05 FILLER PIC X(36) VALUE "q%C3%A6hv%C3%A6".
@@ -289,17 +287,7 @@
                END-PERFORM
                MOVE MV TO SCH-LEN(MI)
            END-PERFORM
-      *    the 406 body: the menu in the RFC's order, joined by ", "
-           MOVE 0 TO MENU-BLEN
-           PERFORM VARYING MI FROM 1 BY 1 UNTIL MI > 14
-               IF MI > 1
-                   MOVE ", " TO MENU-BODY(MENU-BLEN + 1:2)
-                   ADD 2 TO MENU-BLEN
-               END-IF
-               MOVE MENU-LEN(MI) TO MV
-               MOVE MENU-NAME(MI)(1:MV) TO MENU-BODY(MENU-BLEN + 1:MV)
-               ADD MV TO MENU-BLEN
-           END-PERFORM.
+           CONTINUE.
 
        COUNT-CPUS.
            MOVE 0 TO NCPU
@@ -413,6 +401,12 @@
        SERVE-CONN.
            MOVE SFD TO CX
            ADD 1 TO CX
+      *    EPOLLERR or EPOLLHUP: the peer is gone (a reset), nothing
+      *    to read
+           IF EV-MASK(EI) >= 8
+               PERFORM CLOSE-CONN
+               EXIT PARAGRAPH
+           END-IF
            MOVE C-LEN(CX) TO WLEN
            IF WLEN > 0
                MOVE C-BUF(CX)(1:WLEN) TO WB(1:WLEN)
@@ -429,7 +423,7 @@
            ELSE
       *        0 is the peer's close; -1 with EPOLLERR or EPOLLHUP is
       *        an error, and -1 without them is a spurious wake
-               IF NREAD = 0 OR EV-MASK(EI) >= 8
+               IF NREAD = 0
                    PERFORM CLOSE-CONN
                END-IF
            END-IF.
@@ -781,8 +775,18 @@
            IF OFFMENU-FLAG = "Y"
                MOVE HEAD-406 TO OB(OPOS:K-HEAD-406-LEN)
                ADD K-HEAD-406-LEN TO OLEN
-               MOVE MENU-BLEN TO BLEN
-               MOVE MENU-BODY(1:BLEN) TO BODY(1:BLEN)
+      *        the menu in the RFC's order, joined by ", " for
+      *        this answer
+               MOVE 0 TO BLEN
+               PERFORM VARYING KM FROM 1 BY 1 UNTIL KM > 14
+                   IF KM > 1
+                       MOVE ", " TO BODY(BLEN + 1:2)
+                       ADD 2 TO BLEN
+                   END-IF
+                   MOVE MENU-LEN(KM) TO MV
+                   MOVE MENU-NAME(KM)(1:MV) TO BODY(BLEN + 1:MV)
+                   ADD MV TO BLEN
+               END-PERFORM
                PERFORM PUT-LENGTH-AND-BODY
                EXIT PARAGRAPH
            END-IF
