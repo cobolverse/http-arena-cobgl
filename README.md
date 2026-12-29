@@ -19,13 +19,17 @@ requests byte for byte as GnuCOBOL does. The C target came in
   every compiler in cobolverse can aim at it.
 - The system calls are static `CALL`s of C library functions: `socket`, `setsockopt`,
   `bind`, `listen`, `epoll_create1`, `epoll_ctl`, `epoll_wait`, `accept4`, `recv`, `send`,
-  `close`, `fork`, `sched_getaffinity`.
-- One process per CPU in the affinity mask, each with its own `SO_REUSEPORT` listener and
-  level-triggered epoll loop. Keep-alive and pipelining; a request split over reads is kept
-  until the rest arrives.
+  `close`, `fork`, `sched_getaffinity`, `sched_setaffinity`.
+- One process per CPU in the affinity mask, each pinned to one CPU of the mask, with its own
+  `SO_REUSEPORT` listener and level-triggered epoll loop. Keep-alive and pipelining; a
+  request split over reads is kept until the rest arrives.
+- Departures from the defaults: each listener sets `SO_REUSEADDR`, `SO_REUSEPORT`,
+  `TCP_NODELAY` and `TCP_DEFER_ACCEPT` (1 second), backlog 65535; up to four connections are
+  accepted per listener event, and each new connection is read and answered at once, then
+  added to epoll; a socket epoll reports as errored or hung up is closed without a read.
 - Every answer is computed for its request: the pot from the target (`/pot-N` or one of the
   RFC's 23 coffee schemes), `Accept-Additions` with q weights in thousandths, a stable
-  insertion sort, and the `Safe` header.
+  insertion sort, and the `Safe` header. The 406 menu is joined for each answer.
 
 ## Checks
 

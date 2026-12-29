@@ -7,9 +7,10 @@
       *
       * The system calls are CALLs of C library functions (static
       * calls): socket, setsockopt, bind, listen, epoll_create1,
-      * epoll_ctl, epoll_wait, accept4, recv, send, close, fork and
-      * sched_getaffinity. One process per CPU in the affinity mask,
-      * each with its own SO_REUSEPORT listener and epoll loop.
+      * epoll_ctl, epoll_wait, accept4, recv, send, close, fork,
+      * sched_getaffinity and sched_setaffinity. One process per CPU
+      * in the affinity mask, pinned to it, each with its own
+      * SO_REUSEPORT listener (TCP_DEFER_ACCEPT) and epoll loop.
       *================================================================
        IDENTIFICATION DIVISION.
        PROGRAM-ID. POT.
@@ -27,6 +28,8 @@
        01 K-SO-REUSEPORT      BINARY-LONG VALUE 15.
        01 K-IPPROTO-TCP       BINARY-LONG VALUE 6.
        01 K-TCP-NODELAY       BINARY-LONG VALUE 1.
+      * TCP_DEFER_ACCEPT: the listener wakes once a request has come
+       01 K-TCP-DEFER-ACCEPT  BINARY-LONG VALUE 9.
        01 K-OPTLEN            BINARY-LONG VALUE 4.
        01 K-ADDRLEN           BINARY-LONG VALUE 16.
        01 K-BACKLOG           BINARY-LONG VALUE 65535.
@@ -56,6 +59,9 @@
              10 EV-PAD        BINARY-LONG.
        01 CPU-MASK.
           05 CPU-BYTE         BINARY-CHAR UNSIGNED OCCURS 128.
+      * the one CPU this worker is pinned to
+       01 PIN-MASK.
+          05 PIN-BYTE         BINARY-CHAR UNSIGNED OCCURS 128.
       *---------------------------------------------------------------
       * process and loop state
       *---------------------------------------------------------------
@@ -73,6 +79,11 @@
        01 MI                  BINARY-LONG.
        01 MV                  BINARY-LONG.
        01 MR                  BINARY-LONG.
+       01 MYIDX               BINARY-LONG VALUE 0.
+       01 PB                  BINARY-LONG.
+       01 AFF-OK              PIC X VALUE "N".
+       01 PIN-DONE            PIC X VALUE "N".
+       01 CLOSED-FLAG         PIC X VALUE "N".
        01 CHILD-FLAG          PIC X VALUE "N".
           88 IS-CHILD         VALUE "Y".
        01 RUN-FLAG            PIC X VALUE "Y".
@@ -179,8 +190,6 @@
           05 MENU-LEN         BINARY-LONG OCCURS 14.
       * the first menu entry that is alcohol
        01 K-ALC-FIRST         BINARY-LONG VALUE 11.
-       01 MENU-BODY           PIC X(256).
-       01 MENU-BLEN           BINARY-LONG.
        01 SCH-DATA.
           05 FILLER PIC X(36) VALUE "koffie".
           05 FILLER PIC X(36) VALUE "q%C3%A6hv%C3%A6".
@@ -265,6 +274,7 @@
            PERFORM INIT-TABLES
            PERFORM COUNT-CPUS
            PERFORM FORK-WORKERS
+           PERFORM PIN-WORKER
            PERFORM OPEN-LISTENER
            PERFORM SERVE-EVENTS UNTIL NOT RUNNING
            STOP RUN.
@@ -289,17 +299,7 @@
                END-PERFORM
                MOVE MV TO SCH-LEN(MI)
            END-PERFORM
-      *    the 406 body: the menu in the RFC's order, joined by ", "
-           MOVE 0 TO MENU-BLEN
-           PERFORM VARYING MI FROM 1 BY 1 UNTIL MI > 14
-               IF MI > 1
-                   MOVE ", " TO MENU-BODY(MENU-BLEN + 1:2)
-                   ADD 2 TO MENU-BLEN
-               END-IF
-               MOVE MENU-LEN(MI) TO MV
-               MOVE MENU-NAME(MI)(1:MV) TO MENU-BODY(MENU-BLEN + 1:MV)
-               ADD MV TO MENU-BLEN
-           END-PERFORM.
+           CONTINUE.
 
        COUNT-CPUS.
            MOVE 0 TO NCPU
@@ -307,6 +307,7 @@
                 BY VALUE K-MASK-SIZE BY REFERENCE CPU-MASK
                 RETURNING RC
            IF RC = 0
+               MOVE "Y" TO AFF-OK
                PERFORM VARYING MI FROM 1 BY 1 UNTIL MI > 128
                    MOVE CPU-BYTE(MI) TO MV
                    MOVE 128 TO MR
@@ -340,9 +341,52 @@
                CALL "fork" RETURNING RC
                IF RC = 0
                    SET IS-CHILD TO TRUE
+                   MOVE WI TO MYIDX
                END-IF
                ADD 1 TO WI
            END-PERFORM.
+
+       PIN-WORKER.
+      *    worker MYIDX (0 is the first process) runs on the MYIDX-th
+      *    CPU of the affinity mask, so it stays on one core
+           IF AFF-OK NOT = "Y"
+               EXIT PARAGRAPH
+           END-IF
+           PERFORM VARYING MI FROM 1 BY 1 UNTIL MI > 128
+               MOVE 0 TO PIN-BYTE(MI)
+           END-PERFORM
+           MOVE 0 TO PB
+           PERFORM VARYING MI FROM 1 BY 1
+                   UNTIL MI > 128 OR PIN-DONE = "Y"
+               MOVE CPU-BYTE(MI) TO MV
+               MOVE 128 TO MR
+               PERFORM UNTIL MR < 1 OR PIN-DONE = "Y"
+                   IF MV >= MR
+                       SUBTRACT MR FROM MV
+                       IF PB = MYIDX
+                           MOVE MR TO PIN-BYTE(MI)
+                           MOVE "Y" TO PIN-DONE
+                       ELSE
+                           ADD 1 TO PB
+                       END-IF
+                   END-IF
+                   EVALUATE MR
+                       WHEN 128 MOVE 64 TO MR
+                       WHEN 64  MOVE 32 TO MR
+                       WHEN 32  MOVE 16 TO MR
+                       WHEN 16  MOVE 8 TO MR
+                       WHEN 8   MOVE 4 TO MR
+                       WHEN 4   MOVE 2 TO MR
+                       WHEN 2   MOVE 1 TO MR
+                       WHEN OTHER MOVE 0 TO MR
+                   END-EVALUATE
+               END-PERFORM
+           END-PERFORM
+           IF PIN-DONE = "Y"
+               CALL "sched_setaffinity" USING BY VALUE K-ZERO
+                    BY VALUE K-MASK-SIZE BY REFERENCE PIN-MASK
+                    RETURNING RC
+           END-IF.
 
        OPEN-LISTENER.
            CALL "socket" USING BY VALUE K-AF-INET
@@ -357,6 +401,10 @@
       *    accepted sockets inherit TCP_NODELAY from their listener
            CALL "setsockopt" USING BY VALUE LFD BY VALUE K-IPPROTO-TCP
                 BY VALUE K-TCP-NODELAY BY REFERENCE INT-ONE
+                BY VALUE K-OPTLEN RETURNING RC
+      *    a connection is accepted once its first request is there
+           CALL "setsockopt" USING BY VALUE LFD BY VALUE K-IPPROTO-TCP
+                BY VALUE K-TCP-DEFER-ACCEPT BY REFERENCE INT-ONE
                 BY VALUE K-OPTLEN RETURNING RC
            CALL "bind" USING BY VALUE LFD BY REFERENCE LISTEN-ADDR
                 BY VALUE K-ADDRLEN RETURNING RC
@@ -402,17 +450,48 @@
                        MOVE NFD TO CX
                        ADD 1 TO CX
                        MOVE 0 TO C-LEN(CX)
-                       MOVE NFD TO EVI-FD
-                       CALL "epoll_ctl" USING BY VALUE EPFD
-                            BY VALUE K-EPOLL-ADD BY VALUE NFD
-                            BY REFERENCE EV-IN RETURNING RC
+                       PERFORM FIRST-READ
                    END-IF
                END-IF
            END-PERFORM.
 
+      *    a new connection: its first request is usually there
+      *    already, so it is read and answered before the connection
+      *    joins epoll
+       FIRST-READ.
+           MOVE NFD TO SFD
+           MOVE "N" TO CLOSED-FLAG
+           MOVE 0 TO WLEN
+           MOVE K-WB-SIZE TO AVAIL
+           MOVE 1 TO WPOS
+           CALL "recv" USING BY VALUE SFD BY REFERENCE WB(WPOS:AVAIL)
+                BY VALUE AVAIL BY VALUE K-ZERO RETURNING NREAD
+           IF NREAD > 0
+               MOVE NREAD TO WLEN
+               PERFORM ANSWER-ALL
+           ELSE
+               IF NREAD = 0
+                   PERFORM CLOSE-CONN
+               END-IF
+           END-IF
+           IF CLOSED-FLAG = "N"
+               MOVE SFD TO EVI-FD
+               CALL "epoll_ctl" USING BY VALUE EPFD
+                    BY VALUE K-EPOLL-ADD BY VALUE SFD
+                    BY REFERENCE EV-IN RETURNING RC
+               IF RC < 0
+                   PERFORM CLOSE-CONN
+               END-IF
+           END-IF.
+
        SERVE-CONN.
            MOVE SFD TO CX
            ADD 1 TO CX
+      *    EPOLLERR or EPOLLHUP: the peer is gone, nothing to read
+           IF EV-MASK(EI) >= 8
+               PERFORM CLOSE-CONN
+               EXIT PARAGRAPH
+           END-IF
            MOVE C-LEN(CX) TO WLEN
            IF WLEN > 0
                MOVE C-BUF(CX)(1:WLEN) TO WB(1:WLEN)
@@ -429,13 +508,14 @@
            ELSE
       *        0 is the peer's close; -1 with EPOLLERR or EPOLLHUP is
       *        an error, and -1 without them is a spurious wake
-               IF NREAD = 0 OR EV-MASK(EI) >= 8
+               IF NREAD = 0
                    PERFORM CLOSE-CONN
                END-IF
            END-IF.
 
        CLOSE-CONN.
            CALL "close" USING BY VALUE SFD RETURNING RC
+           MOVE "Y" TO CLOSED-FLAG
            MOVE 0 TO C-LEN(CX).
 
       *---------------------------------------------------------------
@@ -781,8 +861,18 @@
            IF OFFMENU-FLAG = "Y"
                MOVE HEAD-406 TO OB(OPOS:K-HEAD-406-LEN)
                ADD K-HEAD-406-LEN TO OLEN
-               MOVE MENU-BLEN TO BLEN
-               MOVE MENU-BODY(1:BLEN) TO BODY(1:BLEN)
+      *        the menu in the RFC's order, joined by ", " for
+      *        this answer
+               MOVE 0 TO BLEN
+               PERFORM VARYING KM FROM 1 BY 1 UNTIL KM > 14
+                   IF KM > 1
+                       MOVE ", " TO BODY(BLEN + 1:2)
+                       ADD 2 TO BLEN
+                   END-IF
+                   MOVE MENU-LEN(KM) TO MV
+                   MOVE MENU-NAME(KM)(1:MV) TO BODY(BLEN + 1:MV)
+                   ADD MV TO BLEN
+               END-PERFORM
                PERFORM PUT-LENGTH-AND-BODY
                EXIT PARAGRAPH
            END-IF
